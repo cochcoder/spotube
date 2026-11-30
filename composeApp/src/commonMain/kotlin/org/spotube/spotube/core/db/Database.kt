@@ -71,6 +71,12 @@ class Database(val paths: Paths) {
         )
     }
 
+    val downloadedTracksDataStore: DataStore<Preferences> by lazy {
+        PreferenceDataStoreFactory.createWithPath(
+            produceFile = { "${paths.getApplicationDataDirPath()}/spotube_downloaded_tracks.preferences_pb".toPath() }
+        )
+    }
+
     val blacklistDataStore: DataStore<Preferences> by lazy {
         PreferenceDataStoreFactory.createWithPath(
             produceFile = { "${paths.getApplicationDataDirPath()}/spotube_blacklist.preferences_pb".toPath() }
@@ -118,6 +124,7 @@ class Database(val paths: Paths) {
             "spotube_matched_tracks.preferences_pb",
             "spotube_audio_player_queue.preferences_pb",
             "spotube_local_media.preferences_pb",
+            "spotube_downloaded_tracks.preferences_pb",
             "spotube_blacklist.preferences_pb",
             "spotube_cookies.preferences_pb")
     }
@@ -128,6 +135,7 @@ object DatabaseKeys {
     val AUDIO_PLAYER_QUEUE_STATE_KEY = stringPreferencesKey("audio_player_queue_state")
     val LOCAL_MEDIA_CACHE_STATE_KEY = stringPreferencesKey("local_media_cache_state")
     val LOCAL_MEDIA_LAST_SCAN_AT_KEY = longPreferencesKey("local_media_last_scan_at")
+    val DOWNLOADED_TRACK_PATHS_KEY = stringPreferencesKey("downloaded_track_paths")
     val LOCAL_PLAYLISTS_STATE_KEY = stringPreferencesKey("local_playlists_state")
     val WINDOW_STATE_KEY = stringPreferencesKey("window_state")
 }

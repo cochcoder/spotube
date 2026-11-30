@@ -110,6 +110,9 @@ import org.spotube.spotube.core.ui.misc.shimmerApply
 import org.spotube.spotube.getPlatform
 import org.spotube.spotube.isDesktop
 import org.spotube.spotube.modules.shell.LocalAppShellBottomInset
+import org.spotube.spotube.modules.settings.OfflineModeViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.koin.compose.viewmodel.koinViewModel
 import org.spotube.spotube.resources.iconsax.Iconsax
 import org.spotube.spotube.resources.iconsax.Iconsax3DotsMore
 import org.spotube.spotube.resources.iconsax.IconsaxAddSquare
@@ -210,6 +213,8 @@ fun TrackList(
     var selectedTrackIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
 
     val normalizedQuery = remember(filterQuery) { filterQuery.trim().lowercase() }
+    val offlineModeViewModel: OfflineModeViewModel = koinViewModel()
+    val offlineModeState by offlineModeViewModel.state.collectAsStateWithLifecycle()
     val visibleTracks = remember(tracks, normalizedQuery, sortBy) {
         val filtered = if (normalizedQuery.isBlank()) {
             tracks
@@ -265,6 +270,7 @@ fun TrackList(
 
     val trackRow: @Composable (Int, MetadataTrack) -> Unit = { displayedIndex, track ->
         val isCurrent = track.id == currentTrackId
+        val isAvailable = offlineModeViewModel.isTrackAvailable(track, offlineModeState)
         // Lets JSON themes style the current row (`ctx.item.current` / `ctx.item.playing`); free when unused.
         val itemContext = remember(isCurrent, isCurrent && isCurrentTrackPlaying) {
             mapOf("current" to isCurrent, "playing" to (isCurrent && isCurrentTrackPlaying))
@@ -273,6 +279,7 @@ fun TrackList(
             TrackListRow(
                 index = displayedIndex + 1,
                 track = track,
+                isAvailable = isAvailable,
                 showIndex = showIndex,
                 showAlbum = showAlbum,
                 useDropdownForOptions = useDropdownForOptions,
@@ -289,6 +296,8 @@ fun TrackList(
                             } else {
                                 selectedTrackIds + track.id
                             }
+                    } else if (!isAvailable) {
+                        Unit
                     } else if (isJamGuest) {
                         onTrackOptionsAction(track, TrackOptionsAction.AddToJam)
                     } else {
@@ -622,6 +631,7 @@ fun TrackList(
 private fun TrackListRow(
     index: Int,
     track: MetadataTrack,
+    isAvailable: Boolean,
     showIndex: Boolean,
     showAlbum: Boolean,
     useDropdownForOptions: Boolean,
@@ -659,7 +669,7 @@ private fun TrackListRow(
         selected = isSelected || isCurrentTrack,
         background = look.background,
         selectedBackground = look.selectedBackground,
-        onClick = onTrackClick,
+        onClick = if (isAvailable || isSelectionMode) onTrackClick else ({}),
         title = {
             TextWithShimmer(
                 text = track.title,
@@ -668,11 +678,19 @@ private fun TrackListRow(
                 overflow = TextOverflow.Ellipsis)
         },
         subtitle = {
-            ArtistChips(
-                look = look,
-                artists = track.artists,
-                onArtistClick = onArtistClick,
-                onArtistsOverflowClick = onArtistsOverflowClick)
+            if (isAvailable) {
+                ArtistChips(
+                    look = look,
+                    artists = track.artists,
+                    onArtistClick = onArtistClick,
+                    onArtistsOverflowClick = onArtistsOverflowClick)
+            } else {
+                TextWithShimmer(
+                    text = stringResource(Res.string.offline_mode_track_unavailable),
+                    style = look.subtitleStyle.copy(color = look.subtitleStyle.color.copy(alpha = 0.75f)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
         },
         leading = {
             Row(

@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.width
 import org.spotube.spotube.core.ui.theming.AppTheme
 import com.composeunstyled.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -44,22 +46,31 @@ import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.QueueEntry
 import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
 import org.spotube.spotube.core.ui.component.cards.PlayableCard
+import org.spotube.spotube.modules.settings.OfflineModeViewModel
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
+import org.jetbrains.compose.resources.stringResource
+import spotube.composeapp.generated.resources.Res
+import spotube.composeapp.generated.resources.offline_mode_track_unavailable
 
 @Composable
 fun TrackCard(
     track: MetadataTrack,
     modifier: Modifier = Modifier,
-    audioPlayerQueue: AudioPlayerQueue = koinInject()) {
+    audioPlayerQueue: AudioPlayerQueue = koinInject(),
+    offlineModeViewModel: OfflineModeViewModel = koinViewModel()) {
     val scope = rememberCoroutineScope()
+    val offlineState by offlineModeViewModel.state.collectAsStateWithLifecycle()
+    val trackAvailable = offlineModeViewModel.isTrackAvailable(track, offlineState)
     val queueEntry = QueueEntry.StreamingTrack(track = track, url = "")
 
     PlayableCard(
         title = track.title,
-        subtitle = track.artists.joinToString { it.name },
+        subtitle = if (trackAvailable) track.artists.joinToString { it.name }
+            else stringResource(Res.string.offline_mode_track_unavailable),
         imageURL = (track.album?.thumbnails ?: track.thumbnails)?.firstOrNull()?.url,
-        onPlay = {
+        onPlay = if (trackAvailable) {{
             scope.launch {
                 audioPlayerQueue.load(
                     entries = listOf(queueEntry),
@@ -67,12 +78,12 @@ fun TrackCard(
                     startPosition = 0,
                     collectionEntry = null)
             }
-        },
-        onAddToQueue = {
+        }} else null,
+        onAddToQueue = if (trackAvailable) {{
             scope.launch {
                 audioPlayerQueue.addToQueue(queueEntry)
             }
-        },
+        }} else null,
         modifier = modifier
     )
 }

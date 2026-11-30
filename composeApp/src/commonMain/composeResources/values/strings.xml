@@ -220,6 +220,15 @@
     <string name="settings_section_language_region">Language and Region</string>
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_playback">Playback</string>
+    <string name="settings_offline_mode_title">Offline mode</string>
+    <string name="settings_offline_mode_subtitle">Automatically use downloads without internet, or stay offline and play downloads only.</string>
+    <string name="settings_offline_mode_automatic">Automatic</string>
+    <string name="settings_offline_mode_offline">Offline</string>
+    <string name="offline_mode_status_manual">Offline mode is on — only downloaded tracks can play.</string>
+    <string name="offline_mode_status_automatic">No internet — playing downloaded tracks.</string>
+    <string name="offline_mode_action_automatic">Use automatic mode</string>
+    <string name="offline_mode_action_keep_offline">Stay offline</string>
+    <string name="offline_mode_track_unavailable">Not downloaded for offline playback</string>
     <string name="settings_section_downloads">Downloads</string>
     <string name="settings_section_caching">Caching</string>
     <string name="settings_section_desktop">Desktop</string>

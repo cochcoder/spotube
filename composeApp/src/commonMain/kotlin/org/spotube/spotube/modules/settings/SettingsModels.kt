@@ -37,6 +37,12 @@ enum class DownloadFolderLocation {
 }
 
 @Serializable
+enum class OfflineModePreference {
+    Automatic,
+    Offline
+}
+
+@Serializable
 data class UserSettings(
     // Language and Region
     // Stored under a new name: the old "language" field was persisted as EN for everyone while
@@ -62,6 +68,7 @@ data class UserSettings(
     val enableMusicCaching: Boolean = true,
     val cacheFolder: String? = null,
     val cacheSizeLimitMB: Long = -1L,
+    val offlineMode: OfflineModePreference = OfflineModePreference.Automatic,
     val enableEndlessPlayback: Boolean = true,
     val playbackProxyServerPort: Int = 14769,
 
