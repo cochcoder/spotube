@@ -66,6 +66,14 @@ class OfflinePlaybackBehaviorTest {
     }
 
     @Test
+    fun legacyDownloadIsAvailableOnlyWhenDurationMatchIsUnique() {
+        assertTrue(hasUniqueDurationMatch(track.durationMs, listOf(180_500L)))
+        assertFalse(hasUniqueDurationMatch(track.durationMs, listOf(180_500L, 179_500L)))
+        assertFalse(hasUniqueDurationMatch(track.durationMs, listOf(170_000L)))
+        assertFalse(hasUniqueDurationMatch(0L, listOf(1_000L)))
+    }
+
+    @Test
     fun prefersLocalFilesAndOnlyStreamsWhenOnline() {
         assertEquals(
             "/Music/song.mp3",

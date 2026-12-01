@@ -128,11 +128,8 @@ class DownloadedTrackRepository(
     }
 
     fun hasDownloadedCopy(track: MetadataTrack): Boolean {
-        downloadedTrackPaths.value[track.id]?.let { if (fileExists(it)) return true }
         val key = legacyMetadataKey(track.title, track.artists.map { it.name })
-        return legacyDownloadsByMetadata.value[key].orEmpty().count { duration ->
-            kotlin.math.abs(track.durationMs - duration) <= 2_000L
-        } == 1
+        return hasUniqueDurationMatch(track.durationMs, legacyDownloadsByMetadata.value[key].orEmpty())
     }
 
     private fun findLegacyMatches(track: MetadataTrack, downloadFolder: String): List<LocalMediaTrack> =
@@ -181,6 +178,9 @@ internal fun matchesMetadata(track: MetadataTrack, localTrack: LocalMediaTrack):
     return track.durationMs > 0L && localTrack.durationMs > 0L &&
         kotlin.math.abs(track.durationMs - localTrack.durationMs) <= 2_000L
 }
+
+internal fun hasUniqueDurationMatch(trackDurationMs: Long, durations: List<Long>): Boolean =
+    trackDurationMs > 0L && durations.count { kotlin.math.abs(trackDurationMs - it) <= 2_000L } == 1
 
 private fun normalizeTrackText(value: String): String =
     value.trim().lowercase().replace(Regex("\\s+"), " ")
