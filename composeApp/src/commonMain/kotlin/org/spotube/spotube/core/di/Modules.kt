@@ -19,6 +19,8 @@ package org.spotube.spotube.core.di
 
 import org.koin.core.module.dsl.onClose
 import org.spotube.spotube.core.network.HttpClientFactory
+import org.spotube.spotube.core.network.InternetConnectivityRepository
+import org.spotube.spotube.core.network.InternetStateSource
 import co.touchlab.kermit.Logger
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueue
 import org.spotube.spotube.core.audioplayer.AudioPlayerQueueRepository
@@ -55,6 +57,8 @@ import org.spotube.spotube.modules.devices.RemoteControlViewModel
 import org.spotube.spotube.modules.shell.ConnectStatusViewModel
 import org.spotube.spotube.modules.jam.JamViewModel
 import org.spotube.spotube.modules.downloads.DownloadManager
+import org.spotube.spotube.modules.downloads.DownloadedTrackRepository
+import org.spotube.spotube.modules.downloads.DownloadedTrackSource
 import org.spotube.spotube.modules.downloads.DownloadsViewModel
 import org.spotube.spotube.modules.home.HomeScreenRepository
 import org.spotube.spotube.modules.home.HomeScreenViewModel
@@ -95,6 +99,7 @@ import org.spotube.spotube.modules.settings.SettingsRepository
 import org.spotube.spotube.modules.settings.UserSettingsStore
 import org.spotube.spotube.modules.settings.UserSettingsSource
 import org.spotube.spotube.modules.settings.SettingsViewModel
+import org.spotube.spotube.modules.settings.OfflineModeViewModel
 import org.spotube.spotube.modules.settings.ThemeStoreViewModel
 import org.spotube.spotube.modules.settings.JamSettingsViewModel
 import org.spotube.spotube.modules.settings.LocalMediaFoldersViewModel
@@ -145,6 +150,10 @@ val sharedModules = module {
     singleOf(::LocalMediaFoldersConfig)
     singleOf(::LocalMediaLibraryCoordinator)
     singleOf(::LocalMediaCollectionsRepository)
+    singleOf(::DownloadedTrackRepository)
+    singleOf(::InternetConnectivityRepository)
+    single<DownloadedTrackSource> { get<DownloadedTrackRepository>() }
+    single<InternetStateSource> { get<InternetConnectivityRepository>() }
     single { LocalPlaylistRepository(get<Database>().localPlaylistsDataStore) }
     viewModelOf(::LibraryPlaylistsViewModel)
     viewModelOf(::LibraryAlbumsViewModel)
@@ -179,6 +188,7 @@ val sharedModules = module {
         bind<UserSettingsStore>()
     }
     viewModelOf(::SettingsViewModel) { bind<SettingsProvider>() }
+    viewModelOf(::OfflineModeViewModel)
     viewModelOf(::JamSettingsViewModel)
     viewModelOf(::ThemeStoreViewModel)
     viewModel {
@@ -331,7 +341,7 @@ val sharedModules = module {
     }
     singleOf(::AudioPlayerQueueRepository) { bind<QueueStateRepository>() }
     single<AudioPlayerQueue> {
-        DeviceAudioPlayerQueue(get(), get(), get(), get(), get())
+        DeviceAudioPlayerQueue(get(), get(), get(), get(), get(), get(), get(), get())
     }
 
     single { DiscordRpcService(get(), get()) } withOptions { createdAtStart() }

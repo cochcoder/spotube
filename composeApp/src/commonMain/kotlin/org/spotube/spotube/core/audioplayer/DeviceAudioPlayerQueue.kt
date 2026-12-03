@@ -19,10 +19,17 @@ package org.spotube.spotube.core.audioplayer
 
 import org.spotube.plugin_interfaces.plugin_apis.audio.StreamProtocol
 import org.spotube.spotube.core.di.injectLogger
+import org.spotube.spotube.core.network.InternetStateSource
+import org.spotube.spotube.core.network.InternetState
+import org.spotube.spotube.core.paths.Paths
 import org.spotube.spotube.modules.blacklist.BlacklistRepository
+import org.spotube.spotube.modules.downloads.DownloadedTrackSource
 import org.spotube.spotube.modules.library.local_tracks.media.LocalMediaCacheRepository
 import org.spotube.spotube.modules.plugin.PluginProvider
 import org.spotube.spotube.modules.settings.SettingsProvider
+import org.spotube.spotube.modules.settings.OfflineModePreference
+import org.spotube.spotube.modules.settings.isOfflineModeActive
+import org.spotube.spotube.modules.settings.downloadFolderPath
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +38,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -48,13 +57,18 @@ class DeviceAudioPlayerQueue(
     private val settingsProvider: SettingsProvider,
     private val repository: QueueStateRepository,
     private val pluginProvider: PluginProvider,
-    private val blacklistRepository: BlacklistRepository) : AudioPlayerQueue, KoinComponent {
+    private val blacklistRepository: BlacklistRepository,
+    private val paths: Paths,
+    private val downloadedTrackRepository: DownloadedTrackSource,
+    private val internetConnectivityRepository: InternetStateSource) : AudioPlayerQueue, KoinComponent {
 
     private val logger by injectLogger<DeviceAudioPlayerQueue>()
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val entryByMediaUrl = MutableStateFlow<Map<String, QueueEntry>>(emptyMap())
+    private val sourceQueueEntries = MutableStateFlow<List<QueueEntry>>(emptyList())
+    private val failedLocalPlaybackPaths = MutableStateFlow<Set<String>>(emptySet())
     private val currentCollectionEntryState = MutableStateFlow<QueueCollectionEntry?>(null)
     private val collectionHistoryState = MutableStateFlow<List<QueueCollectionEntry>>(emptyList())
 
@@ -107,6 +121,24 @@ class DeviceAudioPlayerQueue(
         }
 
         scope.launch {
+            audioPlayer.errorFlow.collect { error ->
+                handlePlaybackError(error)
+            }
+        }
+
+        scope.launch {
+            combine(
+                settingsProvider.settingsState,
+                internetConnectivityRepository.state
+            ) { settings, internet ->
+                settings?.let { isOfflineModeActive(it.offlineMode, internet) }
+            }
+                .filterNotNull()
+                .distinctUntilChanged()
+                .collect { reloadQueueForAvailability() }
+        }
+
+        scope.launch {
             combine(
                 audioPlayer.currentMediaItemFlow,
                 audioPlayer.playlistFlow,
@@ -133,13 +165,22 @@ class DeviceAudioPlayerQueue(
         startPosition: Int,
         collectionEntry: QueueCollectionEntry?) {
         logger.i { "Loading queue with ${entries.size} entries, autoPlay=$autoPlay, startPosition=$startPosition" }
-        val resolved = resolveMediaItems(entries)
-        val mediaItems = resolved.map { it.first }
+        sourceQueueEntries.value = entries
+        val indexedEntries = entries.mapIndexedNotNull { index, entry ->
+            entry.toMediaItem()?.let { Triple(index, it, entry) }
+        }
+        val resolved = indexedEntries.map { it.second to it.third }
+        val mediaItems = indexedEntries.map { it.second }
         if (mediaItems.isEmpty()) {
             logger.w { "load: no valid media items after filtering blanks" }
         }
-        val normalizedStartPosition =
-            if (mediaItems.isEmpty()) 0 else startPosition.coerceIn(0, mediaItems.lastIndex)
+        val normalizedStartPosition = if (mediaItems.isEmpty()) {
+            0
+        } else {
+            indexedEntries.indexOfFirst { it.first >= startPosition }
+                .takeIf { it >= 0 }
+                ?: indexedEntries.lastIndex
+        }
         logger.d { "Normalized start position: $startPosition -> $normalizedStartPosition" }
         entryByMediaUrl.value = entriesByUrl(resolved)
         updateCollectionContext(collectionEntry)
@@ -153,6 +194,7 @@ class DeviceAudioPlayerQueue(
             logger.w { "addToQueue: skipping entry with blank url" }
             return
         }
+        sourceQueueEntries.update { it + entry }
         logger.d { "Adding entry to queue: ${mediaItem.title}" }
         entryByMediaUrl.update { it + (mediaItem.url to entry) }
         audioPlayer.addMediaItem(mediaItem)
@@ -167,16 +209,17 @@ class DeviceAudioPlayerQueue(
         }
 
         logger.i { "Adding ${entries.size} entries to queue" }
-        val mediaItems = entries.mapNotNull { it.toMediaItem() }
-        if (mediaItems.isEmpty()) {
+        val resolved = entries.mapNotNull { entry ->
+            entry.toMediaItem()?.let { it to entry }
+        }
+        if (resolved.isEmpty()) {
             logger.w { "addAllToQueue: all entries had blank urls, skipping" }
             return
         }
-        val validEntries = entries.zip(mediaItems).map { (entry) ->
-            entry
-        }
+        val mediaItems = resolved.map { it.first }
+        sourceQueueEntries.update { current -> current + resolved.map { it.second } }
         entryByMediaUrl.update {
-            it + mediaItems.zip(validEntries).associate { (mediaItem, entry) -> mediaItem.url to entry }
+            it + entriesByUrl(resolved)
         }
 
         updateCollectionContext(collectionEntry)
@@ -196,14 +239,24 @@ class DeviceAudioPlayerQueue(
         }
 
         logger.i { "Adding ${entries.size} entries after current position" }
-        val mediaItems = entries.mapNotNull { it.toMediaItem() }
-        if (mediaItems.isEmpty()) {
+        val resolved = entries.mapNotNull { entry ->
+            entry.toMediaItem()?.let { it to entry }
+        }
+        if (resolved.isEmpty()) {
             logger.w { "addAllAfterCurrent: all entries had blank urls, skipping" }
             return
         }
-        val validEntries = entries.zip(mediaItems).map { (entry) -> entry }
+        val mediaItems = resolved.map { it.first }
+        val currentEntry = getCurrentQueueEntry()
+        val source = sourceQueueEntries.value
+        val sourceIndex = source.indexOfFirst { it == currentEntry }
+        sourceQueueEntries.value = if (sourceIndex >= 0) {
+            source.toMutableList().apply { addAll(sourceIndex + 1, resolved.map { it.second }) }
+        } else {
+            source + resolved.map { it.second }
+        }
         entryByMediaUrl.update {
-            it + mediaItems.zip(validEntries).associate { (mediaItem, entry) -> mediaItem.url to entry }
+            it + entriesByUrl(resolved)
         }
 
         mediaItems.forEach { mediaItem ->
@@ -226,15 +279,24 @@ class DeviceAudioPlayerQueue(
             return
         }
         logger.d { "Removing media item from queue: ${mediaItem.title}" }
+        val removedEntry = entryByMediaUrl.value[mediaUrl]
         audioPlayer.removeMediaItem(mediaItem)
         entryByMediaUrl.update { it - mediaUrl }
+        if (removedEntry != null) {
+            sourceQueueEntries.update { entries ->
+                val index = entries.indexOf(removedEntry)
+                if (index < 0) entries else entries.toMutableList().apply { removeAt(index) }
+            }
+        }
         persistQueueStateIfReady()
         logger.d { "Media item removed successfully" }
     }
 
     override suspend fun move(fromIndex: Int, toIndex: Int) {
         logger.d { "Moving queue item from index $fromIndex to $toIndex" }
+        val visibleEntries = getQueue()
         audioPlayer.moveMediaItem(fromIndex, toIndex)
+        reorderSourceEntries(visibleEntries, fromIndex, toIndex)
         persistQueueStateIfReady()
         logger.d { "Queue item moved successfully" }
     }
@@ -284,6 +346,7 @@ class DeviceAudioPlayerQueue(
 
     override suspend fun clear() {
         logger.i { "Clearing queue and collection history" }
+        sourceQueueEntries.value = emptyList()
         entryByMediaUrl.value = emptyMap()
         currentCollectionEntryState.value = null
         collectionHistoryState.value = emptyList()
@@ -405,29 +468,107 @@ class DeviceAudioPlayerQueue(
             return
         }
 
-        val restored = resolveMediaItems(withLocalCovers(state.entries))
-        if (restored.isEmpty()) {
+        sourceQueueEntries.value = state.entries
+        val entriesWithCovers = withLocalCovers(state.entries)
+        val indexedEntries = entriesWithCovers.mapIndexedNotNull { index, entry ->
+            entry.toMediaItem()?.let { Triple(index, it, entry) }
+        }
+        if (indexedEntries.isEmpty()) {
             logger.w { "restorePersistedState: all entries had blank urls" }
             return
         }
-        val mediaItems = restored.map { it.first }
+        val restored = indexedEntries.map { it.second to it.third }
+        val mediaItems = indexedEntries.map { it.second }
         entryByMediaUrl.value = entriesByUrl(restored)
-        val normalizedStartPosition = state.currentIndex.coerceIn(0, mediaItems.lastIndex)
+        val normalizedStartPosition = indexedEntries.indexOfFirst { it.first >= state.currentIndex }
+            .takeIf { it >= 0 }
+            ?: indexedEntries.lastIndex
         logger.d { "Loading restored playlist with normalized start position: ${state.currentIndex} -> $normalizedStartPosition" }
         audioPlayer.load(mediaItems, autoPlay = false, startPosition = normalizedStartPosition)
         logger.i { "Persisted state restored successfully" }
     }
 
-    /**
-     * Converts each entry once. Looking every item's entry up again by converting the whole list
-     * per item was quadratic: ~900k suspending conversions to start a 1353-track playlist.
-     */
-    private suspend fun resolveMediaItems(entries: List<QueueEntry>): List<Pair<MediaItem, QueueEntry>> =
-        entries.mapNotNull { entry -> entry.toMediaItem()?.let { it to entry } }
+    private suspend fun reloadQueueForAvailability(forceAutoPlay: Boolean = false) {
+        if (isRestoringPersistedState) return
+        val entries = sourceQueueEntries.value
+        if (entries.isEmpty()) return
+
+        val currentEntry = getCurrentQueueEntry()
+        val currentSourceIndex = currentEntry?.let(entries::indexOf)?.takeIf { it >= 0 } ?: 0
+        val currentPosition = audioPlayer.positionFlow.value
+        val shouldResume = forceAutoPlay ||
+            audioPlayer.playerStateFlow.value in setOf(PlayerState.PLAYING, PlayerState.BUFFERING)
+        val indexedEntries = entries.mapIndexedNotNull { index, entry ->
+            entry.toMediaItem()?.let { Triple(index, it, entry) }
+        }
+        val resolved = indexedEntries.map { it.second to it.third }
+        val mediaItems = indexedEntries.map { it.second }
+        entryByMediaUrl.value = entriesByUrl(resolved)
+
+        if (indexedEntries.isEmpty()) {
+            audioPlayer.load(emptyList(), autoPlay = false, startPosition = 0)
+            persistQueueStateIfReady()
+            return
+        }
+
+        val targetResolvedIndex = indexedEntries.indexOfFirst { it.first >= currentSourceIndex }
+            .takeIf { it >= 0 }
+            ?: 0
+        val targetSourceIndex = indexedEntries[targetResolvedIndex].first
+        audioPlayer.load(mediaItems, autoPlay = shouldResume, startPosition = targetResolvedIndex)
+        if (targetSourceIndex == currentSourceIndex && currentPosition > kotlin.time.Duration.ZERO) {
+            audioPlayer.seekTo(currentPosition)
+        }
+        persistQueueStateIfReady()
+    }
+
+    private suspend fun handlePlaybackError(error: Throwable) {
+        val mediaItem = audioPlayer.currentMediaItemFlow.value ?: return
+        val entry = entryByMediaUrl.value[mediaItem.url] as? QueueEntry.StreamingTrack ?: return
+        val settings = settingsProvider.settingsState.mapNotNull { it }.first()
+        val isOffline = isOfflineModeActive(settings.offlineMode, internetConnectivityRepository.state.value)
+        if (isOffline) return
+
+        val localPath = downloadedTrackRepository.findDownloadedPath(
+            entry.track,
+            settings.downloadFolderPath(paths)
+        ) ?: return
+        if (mediaItem.url != localPath || localPath in failedLocalPlaybackPaths.value) return
+        failedLocalPlaybackPaths.update { it + localPath }
+
+        logger.w(error) {
+            "Downloaded audio failed for track ${entry.track.id}; retrying with streaming source"
+        }
+        reloadQueueForAvailability(forceAutoPlay = true)
+    }
 
     /** First entry wins for a repeated url, as before. */
     private fun entriesByUrl(resolved: List<Pair<MediaItem, QueueEntry>>): Map<String, QueueEntry> = buildMap {
         resolved.forEach { (item, entry) -> if (item.url !in this) put(item.url, entry) }
+    }
+
+    private fun reorderSourceEntries(visibleEntries: List<QueueEntry>, fromIndex: Int, toIndex: Int) {
+        val source = sourceQueueEntries.value.toMutableList()
+        if (fromIndex !in visibleEntries.indices || toIndex !in visibleEntries.indices) {
+            sourceQueueEntries.value = visibleEntries
+            return
+        }
+
+        var sourceCursor = 0
+        val sourceIndices = mutableListOf<Int>()
+        for (entry in visibleEntries) {
+            val index = (sourceCursor until source.size).firstOrNull { source[it] == entry } ?: run {
+                sourceQueueEntries.value = visibleEntries
+                return
+            }
+            sourceCursor = index + 1
+            sourceIndices += index
+        }
+        val sourceFrom = sourceIndices[fromIndex]
+        val sourceTo = sourceIndices[toIndex]
+        val movedEntry = source.removeAt(sourceFrom)
+        source.add(sourceTo.coerceIn(0, source.size), movedEntry)
+        sourceQueueEntries.value = source
     }
 
     /** Local covers aren't persisted with the queue; look them up in the local media index. */
@@ -470,7 +611,7 @@ class DeviceAudioPlayerQueue(
             return
         }
 
-        val queueEntries = getQueue()
+        val queueEntries = sourceQueueEntries.value.ifEmpty { getQueue() }
         if (queueEntries.isEmpty()) {
             logger.d { "Persisting queue state: clearing state (queue is empty)" }
             repository.clearState()
@@ -479,9 +620,14 @@ class DeviceAudioPlayerQueue(
 
         val playlist = audioPlayer.playlistFlow.value
         val currentMedia = audioPlayer.currentMediaItemFlow.value
-        val currentIndex = currentMedia?.let { current ->
-            playlist.indexOfFirst { it.url == current.url }.takeIf { it >= 0 }
-        } ?: 0
+        val currentEntry = currentMedia?.let { current ->
+            entryByMediaUrl.value[current.url]
+        }
+        val currentIndex = currentEntry?.let(queueEntries::indexOf)?.takeIf { it >= 0 }
+            ?: currentMedia?.let { current ->
+                playlist.indexOfFirst { it.url == current.url }.takeIf { it >= 0 }
+            }
+            ?: 0
         val normalizedCurrentIndex = currentIndex.coerceIn(0, queueEntries.lastIndex)
 
         logger.d { "Persisting queue state: ${queueEntries.size} entries, currentIndex=$currentIndex (normalized: $normalizedCurrentIndex)" }
@@ -515,7 +661,20 @@ class DeviceAudioPlayerQueue(
     private suspend fun QueueEntry.toMediaItem(): MediaItem? {
         return when (this) {
             is QueueEntry.StreamingTrack -> {
-                val resolvedUrl = url.ifBlank { buildStreamingUrl(track.id, protocol) }
+                val settings = settingsProvider.settingsState.mapNotNull { it }.first()
+                val localPath = downloadedTrackRepository.findDownloadedPath(
+                    track,
+                    settings.downloadFolderPath(paths))
+                val isOffline = settings.offlineMode == OfflineModePreference.Offline ||
+                    internetConnectivityRepository.state.value == InternetState.Unavailable
+                val usableLocalPath = localPath?.takeUnless { it in failedLocalPlaybackPaths.value }
+                val streamingUrl = if (isOffline) {
+                    logger.i { "Skipping ${track.id} in offline mode because it has no local download" }
+                    null
+                } else {
+                    url.ifBlank { buildStreamingUrl(track.id, protocol) }
+                }
+                val resolvedUrl = resolveTrackPlaybackUrl(usableLocalPath, isOffline, streamingUrl) ?: return null
                 if (resolvedUrl.isBlank()) return null
                 MediaItem(
                     title = track.title,
@@ -539,6 +698,7 @@ class DeviceAudioPlayerQueue(
                     coverBytes = coverBytes?.takeIf { it.isNotEmpty() })
             }
         }
+
     }
 
     private fun MediaItem.toFallbackQueueEntry(): QueueEntry {
@@ -560,4 +720,11 @@ class DeviceAudioPlayerQueue(
             StreamProtocol.PROGRESSIVE -> "${baseUrl.trimEnd('/')}/stream/$trackId"
         }
     }
+
 }
+
+internal fun resolveTrackPlaybackUrl(
+    localPath: String?,
+    isOffline: Boolean,
+    streamingUrl: String?
+): String? = localPath ?: if (isOffline) null else streamingUrl

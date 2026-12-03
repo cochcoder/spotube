@@ -96,6 +96,7 @@ import org.spotube.spotube.modules.devices.PlayDestinationPickerHost
 import org.spotube.spotube.modules.lyrics.LyricsScreen
 import org.spotube.spotube.modules.shell.alternative_track.AlternativeTrackContent
 import org.spotube.spotube.modules.shell.alternative_track.AlternativeTrackContentViewModel
+import org.spotube.spotube.modules.settings.OfflineModeViewModel
 import org.spotube.spotube.modules.shell.alternative_track.AlternativeTrackSheet
 import org.spotube.spotube.modules.shell.player_queue.PlayerQueueContent
 import org.spotube.spotube.modules.shell.player_queue.PlayerQueueContentViewModel
@@ -117,6 +118,7 @@ fun AppShell(
     navigator: Navigator,
     navigationState: NavigationState,
     viewModel: AppShellViewModel = koinViewModel<AppShellViewModel>(),
+    offlineModeViewModel: OfflineModeViewModel = koinViewModel(),
     queueViewModel: PlayerQueueContentViewModel = koinViewModel<PlayerQueueContentViewModel>(),
     alternativeViewModel: AlternativeTrackContentViewModel = koinViewModel<AlternativeTrackContentViewModel>(),
     content: @Composable () -> Unit
@@ -134,6 +136,7 @@ fun AppShell(
     val isQueueVisible by queueViewModel.isQueueVisible.collectAsState()
     val isAlternativeVisible by alternativeViewModel.isAlternativeVisible.collectAsState()
     val isLyricsOverlayVisible by viewModel.isLyricsOverlayVisible.collectAsState()
+    val offlineModeState by offlineModeViewModel.state.collectAsState()
 
     LaunchedEffect(navigatorCommands, navigator) {
         launch {
@@ -367,6 +370,15 @@ fun AppShell(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = bottomOverlayInset + AppComponents.slot(ScreensSlots.AppShellRoot)[AppState.Default].snackbarOffset)
         )
+        if (offlineModeState.isOffline) {
+            OfflineModeBanner(
+                state = offlineModeState,
+                onPreferenceChange = offlineModeViewModel::setPreference,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomOverlayInset + 12.dp)
+            )
+        }
     }
     }
 }

@@ -74,8 +74,11 @@ internal fun downloadsUiState(items: List<DownloadItem>, folder: String = ""): D
 }
 
 class DownloadsViewModel(
-    private val downloadManager: DownloadManager
+    private val downloadManager: DownloadManager,
+    downloadedTrackRepository: DownloadedTrackRepository
 ) : ViewModel() {
+    val downloadedTrackIds: StateFlow<Set<String>> = downloadedTrackRepository.downloadedTrackIds
+
     val downloads: StateFlow<List<DownloadItem>> = downloadManager.downloadsFlow.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),

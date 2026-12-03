@@ -55,12 +55,14 @@ fun DownloadProgressIcon(
     progressTint: Color = AppTheme.colors.primary) {
     val downloadsViewModel = koinViewModel<DownloadsViewModel>()
     val downloads by downloadsViewModel.downloads.collectAsStateWithLifecycle()
+    val downloadedTrackIds by downloadsViewModel.downloadedTrackIds.collectAsStateWithLifecycle()
 
     val currentDownload = track?.let { t ->
         downloads.firstOrNull { item ->
             item.track?.id == t.id && item.status is DownloadStatus.Downloading
         }
     }
+    val isDownloaded = track?.id in downloadedTrackIds
 
     val progress by animateFloatAsState(
         targetValue = currentDownload?.progress ?: 0f,
@@ -94,7 +96,7 @@ fun DownloadProgressIcon(
         AppIcon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = tint,
+            tint = if (isDownloaded) progressTint else tint,
             modifier = modifier.size(size))
     }
 }

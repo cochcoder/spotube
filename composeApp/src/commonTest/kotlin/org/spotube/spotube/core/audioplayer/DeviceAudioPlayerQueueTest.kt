@@ -7,10 +7,15 @@ import org.spotube.plugin_interfaces.plugin_apis.metadata.album.MetadataAlbumTyp
 import org.spotube.plugin_interfaces.plugin_apis.metadata.artist.MetadataArtist
 import org.spotube.plugin_interfaces.plugin_apis.metadata.common.Thumbnail
 import org.spotube.plugin_interfaces.plugin_apis.metadata.track.MetadataTrack
+import org.spotube.spotube.core.network.InternetState
+import org.spotube.spotube.core.network.InternetStateSource
+import org.spotube.spotube.core.paths.Paths
+import org.spotube.spotube.modules.downloads.DownloadedTrackSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.koin.core.context.startKoin
@@ -32,6 +37,8 @@ class DeviceAudioPlayerQueueTest {
     private lateinit var fakeRepo: FakeAudioPlayerQueueRepository
     private lateinit var fakePlugin: FakePluginProvider
     private lateinit var fakeBlacklist: FakeBlacklistRepository
+    private lateinit var fakeInternetState: MutableStateFlow<InternetState>
+    private val downloadedPaths = mutableMapOf<String, String>()
 
     @BeforeTest
     fun setup() {
@@ -45,6 +52,8 @@ class DeviceAudioPlayerQueueTest {
         fakeRepo = FakeAudioPlayerQueueRepository()
         fakePlugin = FakePluginProvider()
         fakeBlacklist = FakeBlacklistRepository()
+        fakeInternetState = MutableStateFlow(InternetState.Available)
+        downloadedPaths.clear()
     }
 
     @AfterTest
@@ -53,7 +62,29 @@ class DeviceAudioPlayerQueueTest {
     }
 
     private fun createQueue(): DeviceAudioPlayerQueue {
-        return DeviceAudioPlayerQueue(fakePlayer, fakeSettings, fakeRepo, fakePlugin, fakeBlacklist)
+        val internetState = object : InternetStateSource {
+            override val state = fakeInternetState
+        }
+        return DeviceAudioPlayerQueue(
+            fakePlayer,
+            fakeSettings,
+            fakeRepo,
+            fakePlugin,
+            fakeBlacklist,
+            Paths(),
+            DownloadedTrackSource { track, _ -> downloadedPaths[track.id] },
+            internetState
+        )
+    }
+
+    private suspend fun awaitPlaylistUrls(vararg expected: String) {
+        withContext(Dispatchers.Default) {
+            withTimeout(5_000) {
+                while (fakePlayer.playlistFlow.value.map { it.url } != expected.toList()) {
+                    delay(10)
+                }
+            }
+        }
     }
 
     private fun streamingTrack(
@@ -463,6 +494,44 @@ class DeviceAudioPlayerQueueTest {
         assertEquals("Track t1", mediaItem.title)
         assertEquals("Artist t1", mediaItem.artist)
         assertTrue { mediaItem.url.contains("/stream/t1") }
+    }
+
+    @Test
+    fun `availability changes reload queue while preserving current track and position`() = runTest {
+        downloadedPaths["t1"] = "/Music/t1.mp3"
+        downloadedPaths["t2"] = "/Music/t2.mp3"
+        val queue = createQueue()
+        queue.load(listOf(streamingEntry("t1"), streamingEntry("t2")))
+        fakePlayer.jumpTo(1)
+        fakePlayer.setPosition(75.milliseconds)
+        fakePlayer.setPlayerState(PlayerState.PLAYING)
+
+        fakeInternetState.value = InternetState.Unavailable
+        awaitPlaylistUrls("/Music/t1.mp3", "/Music/t2.mp3")
+        assertEquals(1, fakePlayer.lastLoadStartPosition)
+        assertEquals(75.milliseconds, fakePlayer.lastSeekPosition)
+        assertTrue(fakePlayer.lastLoadAutoPlay)
+
+        fakeInternetState.value = InternetState.Available
+        awaitPlaylistUrls(
+            "http://127.0.0.1:14769/stream/t1",
+            "http://127.0.0.1:14769/stream/t2")
+        assertEquals(1, fakePlayer.lastLoadStartPosition)
+        assertEquals(75.milliseconds, fakePlayer.lastSeekPosition)
+    }
+
+    @Test
+    fun `unusable downloaded audio falls back to streaming when online`() = runTest {
+        downloadedPaths["t1"] = "/Music/t1.mp3"
+        val queue = createQueue()
+        queue.load(listOf(streamingEntry("t1")))
+        assertEquals("/Music/t1.mp3", fakePlayer.lastLoadPlaylist?.single()?.url)
+        fakePlayer.setPlayerState(PlayerState.PLAYING)
+
+        fakePlayer.emitError(IllegalStateException("corrupt local audio"))
+
+        awaitPlaylistUrls("http://127.0.0.1:14769/stream/t1")
+        assertTrue(fakePlayer.lastLoadAutoPlay)
     }
 
     @Test

@@ -419,7 +419,14 @@ class JamSessionSimulationTest {
             }
             DeviceAudioPlayerQueue(
                 player, FakeSettingsProvider(), FakeAudioPlayerQueueRepository(),
-                FakePluginProvider(), FakeBlacklistRepository())
+                FakePluginProvider(), FakeBlacklistRepository(),
+                org.spotube.spotube.core.paths.Paths(),
+                org.spotube.spotube.modules.downloads.DownloadedTrackSource { _, _ -> null },
+                object : org.spotube.spotube.core.network.InternetStateSource {
+                    override val state = MutableStateFlow(
+                        org.spotube.spotube.core.network.InternetState.Available
+                    )
+                })
         } else {
             SimQueue(player, sources)
         }

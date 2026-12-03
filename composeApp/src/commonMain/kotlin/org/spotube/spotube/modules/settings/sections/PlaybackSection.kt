@@ -35,12 +35,14 @@ import org.spotube.spotube.core.navigation.NavigationCommands
 import org.spotube.spotube.core.navigation.Routes
 import org.spotube.spotube.modules.settings.SettingsViewModel
 import org.spotube.spotube.modules.settings.UserSettings
+import org.spotube.spotube.modules.settings.OfflineModePreference
 import org.spotube.spotube.modules.settings.components.SelectionSettingCard
 import org.spotube.spotube.modules.settings.components.SettingCardItem
 import org.spotube.spotube.modules.settings.components.SwitchSettingCard
 import org.spotube.spotube.modules.settings.components.TextInputSettingCard
 import org.spotube.spotube.resources.iconsax.CustomServer
 import org.spotube.spotube.resources.iconsax.Iconsax
+import org.spotube.spotube.resources.iconsax.IconsaxDirectboxReceive
 import org.spotube.spotube.resources.iconsax.IconsaxForbidden
 import org.spotube.spotube.resources.iconsax.IconsaxMusicPlay
 import org.spotube.spotube.resources.iconsax.IconsaxRepeatArrow
@@ -60,6 +62,31 @@ internal fun LazyListScope.playbackSection(
         current = settings.streamingMusicQuality)
 
     val cards: List<@Composable () -> Unit> = buildList {
+        add {
+            SelectionSettingCard(
+                title = stringResource(Res.string.settings_offline_mode_title),
+                subtitle = stringResource(Res.string.settings_offline_mode_subtitle),
+                icon = {
+                    SettingsItemIcon(
+                        Iconsax.IconsaxDirectboxReceive,
+                        stringResource(Res.string.settings_offline_mode_title)
+                    )
+                },
+                selectedOption = settings.offlineMode,
+                options = OfflineModePreference.entries,
+                optionLabel = { mode ->
+                    stringResource(
+                        when (mode) {
+                            OfflineModePreference.Automatic -> Res.string.settings_offline_mode_automatic
+                            OfflineModePreference.Offline -> Res.string.settings_offline_mode_offline
+                        }
+                    )
+                },
+                onOptionSelected = { mode ->
+                    settingsViewModel.updateSettings { copy(offlineMode = mode) }
+                }
+            )
+        }
         add {
             SelectionSettingCard(
                 title = stringResource(Res.string.settings_streaming_format_title),

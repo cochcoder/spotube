@@ -2,8 +2,10 @@ package org.spotube.spotube.core.audioplayer
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlin.time.Duration
 
 class FakeAudioPlayer : AudioPlayerInterface {
@@ -32,8 +34,8 @@ class FakeAudioPlayer : AudioPlayerInterface {
         get() = TODO("Not yet implemented")
     override val completionFlow: Flow<Unit>
         get() = TODO("Not yet implemented")
-    override val errorFlow: Flow<Throwable>
-        get() = TODO("Not yet implemented")
+    private val _errorFlow = MutableSharedFlow<Throwable>(replay = 1, extraBufferCapacity = 8)
+    override val errorFlow: Flow<Throwable> = _errorFlow.asSharedFlow()
 
     override suspend fun setVolume(volume: Float) {
         TODO("Not yet implemented")
@@ -73,6 +75,7 @@ class FakeAudioPlayer : AudioPlayerInterface {
 
     var jumpToCallCount = 0
     var lastJumpToIndex: Int = 0
+    var lastSeekPosition: Duration? = null
 
     override suspend fun load(playlist: List<MediaItem>, autoPlay: Boolean, startPosition: Int) {
         loadCallCount++
@@ -96,7 +99,8 @@ class FakeAudioPlayer : AudioPlayerInterface {
     }
 
     override suspend fun seekTo(position: Duration) {
-        TODO("Not yet implemented")
+        lastSeekPosition = position
+        _positionFlow.value = position
     }
 
     override suspend fun loop(state: LoopState) {
@@ -180,6 +184,10 @@ class FakeAudioPlayer : AudioPlayerInterface {
 
     fun setDuration(duration: Duration) {
         _durationFlow.value = duration
+    }
+
+    suspend fun emitError(error: Throwable) {
+        _errorFlow.emit(error)
     }
 
     fun resetCallCounts() {

@@ -97,7 +97,8 @@ class DownloadManager(
     private val paths: Paths,
     private val streamingUrlRepository: StreamingUrlRepository,
     private val httpClientFactory: HttpClientFactory,
-    private val localMediaLibraryCoordinator: LocalMediaLibraryCoordinator
+    private val localMediaLibraryCoordinator: LocalMediaLibraryCoordinator,
+    private val downloadedTrackRepository: DownloadedTrackRepository
 ) {
     companion object {
         const val MAX_CONCURRENT_DOWNLOADS = 4
@@ -278,6 +279,7 @@ class DownloadManager(
             }
 
             applyMetadata(item, filename, downloadDir)
+            downloadedTrackRepository.recordDownload(track.id, (downloadDir / filename.toPath()).toString())
             // Publish public/custom downloads to Android's media library. App-private downloads
             // are indexed by Spotube's own local media scanner and should stay out of public media.
             val appPrivateDownload = settings.overloadedDownloadFolder.isNullOrBlank() &&
